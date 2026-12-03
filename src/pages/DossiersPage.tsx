@@ -1,4 +1,4 @@
-import { produitsParDossier, produitsDepuisProspect, type ProduitsDossier } from '../lib/devis/typesProduit'
+import { produitsParDossier, produitsDepuisProspect, libelleTypeProduit, type ProduitsDossier } from '../lib/devis/typesProduit'
 import { useEffect, useRef, useState } from 'react'
 import { alertesDossier, etapesDossier, type Aide } from '../lib/dossiers/suiviAides'
 import { SuiviAidesPanel } from '../components/dossiers/SuiviAidesPanel'
@@ -103,6 +103,7 @@ export function DossiersPage({
 
   const [rows, setRows] = useState<DossierAvecRelations[]>([])
   const [produitsDossiers, setProduitsDossiers] = useState<Record<string, ProduitsDossier>>({})
+  const [libellesCatalogue, setLibellesCatalogue] = useState<Record<string, string>>({})
   // Le Pipeline se trouve désormais dans la page Pipeline (par client) : les dossiers n'ont plus que la liste.
   const vue = 'liste' as 'liste' | 'pipeline'
   const [dragId, setDragId] = useState<string | null>(null)
@@ -199,8 +200,16 @@ export function DossiersPage({
   }, [apporteurId])
 
   // Types de produits de chaque dossier (d'après les lignes de son devis) : les installateurs demandent toujours quel est le produit.
-  async function chargerProduits(liste: { id: string; devis_id?: string | null }[]) {
+  async function chargerProduits(liste: { id: string; devis_id?: string | null; prospect?: any }[]) {
     if (!liste.length) { setProduitsDossiers({}); return }
+    // Produits d'intérêt de la fiche prospect enregistrés sous forme d'identifiants du catalogue.
+    const idsCatalogue = [...new Set(liste.flatMap(d => ((d.prospect?.produits_interesses || []) as string[])).filter(x => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(x))))]
+    if (idsCatalogue.length) {
+      const { data: cat } = await supabase.from('catalogue_produits').select('id, nom, categorie').in('id', idsCatalogue)
+      const m: Record<string, string> = {}
+      for (const c of cat || []) m[(c as any).id] = libelleTypeProduit((c as any).categorie) || (c as any).nom
+      setLibellesCatalogue(m)
+    }
     const ids = liste.map(d => d.id)
     const devisIds = liste.map(d => d.devis_id).filter(Boolean) as string[]
     const [{ data: devisParDossier }, { data: devisDirects }] = await Promise.all([
@@ -1138,7 +1147,7 @@ export function DossiersPage({
   const installateurIdDossier = (d: any): string | null => d.installateur_id || (partenaireIdDossier(d) ? null : d.prospect?.installateur_id) || null
   // « Confié à » : un seul destinataire par dossier — son installateur, ou le partenaire à qui il a été confié.
   // Type de produit : d'après le devis du dossier, sinon d'après le projet noté sur la fiche prospect.
-  const typesProduit = (d: any): string[] => produitsDossiers[d.id]?.types.length ? produitsDossiers[d.id].types : produitsDepuisProspect(d.prospect)
+  const typesProduit = (d: any): string[] => produitsDossiers[d.id]?.types.length ? produitsDossiers[d.id].types : produitsDepuisProspect(d.prospect, id => libellesCatalogue[id] || '')
   const nomInstallateur = (d: any): string =>
     installateursDossier.find(i => i.id === installateurIdDossier(d))?.nom
     || orgsPartenaires.find(o => o.id === partenaireIdDossier(d))?.nom

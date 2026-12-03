@@ -34,9 +34,11 @@ export function produitsParDossier(
 
 /** Produit demandé tel qu'il figure sur la fiche prospect, quand le dossier n'a pas (encore) de devis :
  *  produits d'intérêt, sinon « Projet : … » du commentaire (apporteurs, partenaires), sinon étiquettes. */
-export function produitsDepuisProspect(p?: { produits_interesses?: string[] | null; commentaires?: string | null; tags?: string[] | null } | null): string[] {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** Les produits d'intérêt d'une fiche prospect sont parfois des identifiants du catalogue : on les remplace par leur libellé (ou on les écarte s'ils sont inconnus). */
+export function produitsDepuisProspect(p?: { produits_interesses?: string[] | null; commentaires?: string | null; tags?: string[] | null } | null, libelleDe: (id: string) => string = () => ''): string[] {
   if (!p) return []
-  const interesses = (p.produits_interesses || []).map(x => String(x).trim()).filter(Boolean)
+  const interesses = (p.produits_interesses || []).map(x => String(x).trim()).filter(Boolean).map(x => (UUID.test(x) ? libelleDe(x) : x)).filter(Boolean)
   if (interesses.length) return [...new Set(interesses)]
   const m = /(?:^|\n)\s*Projet\s*:\s*(.+)/i.exec(p.commentaires || '')
   if (m) return [...new Set(m[1].split(',').map(x => x.trim()).filter(Boolean))]
