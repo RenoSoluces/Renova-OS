@@ -222,3 +222,4 @@ h1, h2, h3, h4, h5, h6 { font-family: var(--font-display); font-weight: 700; let
 .eap-piece.ok{border-style:solid;background:#E6F2EF;font-weight:600}
 
 .dossier-card-installateur { display:block; margin-top:6px; font-size:12px; font-weight:600; opacity:.8; }
+.dossier-card-produit { display:block; margin-top:6px; font-size:12px; font-weight:600; color:var(--primary-700,#245b45); }
