@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode, type FormEvent } from 'react'
-import { Building2, Network, UserRound, RefreshCw, Clock, KeyRound, Wand2, Eye, EyeOff, Check } from 'lucide-react'
+import { Building2, Network, UserRound, RefreshCw, Clock, KeyRound, Wand2, Eye, EyeOff, Check, Pencil, Trash2 } from 'lucide-react'
+import { Modal } from '../components/ui/Modal'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth/AuthContext'
 import { genererMotDePasse, motDePasseValide } from '../lib/reseau/acces'
@@ -46,6 +47,9 @@ export function OrganisationPage() {
   const [creatingOrganisation, setCreatingOrganisation] = useState(false)
   const [organisationMessage, setOrganisationMessage] = useState('')
   const [hasDirectReports, setHasDirectReports] = useState(false)
+  const [editOrg, setEditOrg] = useState<{ id: string; nom: string } | null>(null)
+  const [editMember, setEditMember] = useState<Member | null>(null)
+  const [editMessage, setEditMessage] = useState('')
   const isGlobalAdmin = profile?.role === 'admin'
 
   async function load() {
@@ -205,6 +209,7 @@ export function OrganisationPage() {
             <div style={{ fontWeight: 600 }}>{member.nom_complet || 'Utilisateur sans nom'}</div>
             <div className="text-muted" style={{ fontSize: 12 }}>{ROLE_LABELS[member.role] || member.role}</div>
           </div>
+          {peutModifierMembre(member) && <button type="button" className="btn btn-ghost btn-sm" title="Modifier" onClick={() => { setEditMessage(''); setEditMember(member) }}><Pencil size={14} /> Modifier</button>}
           {etat && !etat.active && <span className="org-attente"><Clock size={13} /> Jamais connecté</span>}
           {etat && !etat.active && peutRenvoyer(member) && (
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setRenvoiPour(etat)}><KeyRound size={14} /> Renvoyer l’accès</button>
@@ -218,6 +223,30 @@ export function OrganisationPage() {
       </li>
     )
   }
+
+  async function enregistrerOrganisation() {
+    if (!editOrg || !editOrg.nom.trim()) return
+    const { error: e } = await supabase.from('organisations').update({ nom: editOrg.nom.trim() }).eq('id', editOrg.id)
+    if (e) { setEditMessage(e.code === '23505' ? 'Une organisation porte déjà ce nom.' : `Modification impossible : ${e.message}`); return }
+    setEditOrg(null); setEditMessage(''); await load()
+  }
+
+  async function supprimerOrganisation(org: Organisation) {
+    if ((membersByOrg[org.id] || []).length > 0) { setOrganisationMessage(`« ${org.nom} » contient encore des membres : déplacez-les avant de la supprimer.`); return }
+    if (!window.confirm(`Supprimer définitivement l'organisation « ${org.nom} » ? Cette action est irréversible.`)) return
+    const { error: e } = await supabase.from('organisations').delete().eq('id', org.id)
+    setOrganisationMessage(e ? `Suppression impossible (l'organisation est encore utilisée : licence, dossiers…). ${e.message}` : `Organisation « ${org.nom} » supprimée.`)
+    await load()
+  }
+
+  async function enregistrerMembre() {
+    if (!editMember || !editMember.nom_complet.trim()) return
+    const { error: e } = await supabase.from('profiles').update({ nom_complet: editMember.nom_complet.trim(), manager_id: editMember.manager_id || null }).eq('id', editMember.id)
+    if (e) { setEditMessage(`Modification impossible : ${e.message}`); return }
+    setEditMember(null); setEditMessage(''); await load()
+  }
+
+  const peutModifierMembre = (member: Member) => isGlobalAdmin || (isCompanyLeader && member.organisation_id === profile?.organisation_id)
 
   function peutRenvoyer(member: Member) {
     if (member.id === profile?.id) return false
@@ -326,10 +355,16 @@ export function OrganisationPage() {
               <section key={org.id} className="card card-pad">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingBottom: 12, borderBottom: '1px solid var(--border, #d9e0e7)' }}>
                   <Building2 size={19} />
-                  <div>
+                  <div style={{ flex: 1 }}>
                     <h2 style={{ margin: 0, fontSize: 17 }}>{org.nom}</h2>
                     <div className="text-muted" style={{ fontSize: 12 }}>{isGlobalAdmin ? `${org.type === 'interne' ? 'Entreprise interne' : 'Entreprise distincte'} · ` : ''}{orgMembers.length} membre{orgMembers.length > 1 ? 's' : ''} visible{orgMembers.length > 1 ? 's' : ''}</div>
                   </div>
+                  {isGlobalAdmin && (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setEditMessage(''); setEditOrg({ id: org.id, nom: org.nom }) }}><Pencil size={14} /> Renommer</button>
+                      {orgMembers.length === 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => void supprimerOrganisation(org)}><Trash2 size={14} /> Supprimer</button>}
+                    </div>
+                  )}
                 </div>
                 {orgMembers.length === 0 ? <p className="text-muted">Aucun membre visible pour cette entreprise.</p> : (
                   <ul style={{ padding: 0, margin: '4px 0 0' }}>
@@ -341,6 +376,27 @@ export function OrganisationPage() {
           })}
           {organisations.length === 0 && <div className="card card-pad">Aucune entreprise visible pour ce compte.</div>}
         </div>
+      )}
+      {editOrg && (
+        <Modal open onClose={() => setEditOrg(null)} title="Renommer l'organisation" footer={<><button type="button" className="btn btn-outline" onClick={() => setEditOrg(null)}>Annuler</button><button type="button" className="btn btn-primary" onClick={() => void enregistrerOrganisation()} disabled={!editOrg.nom.trim()}>Enregistrer</button></>}>
+          <label style={{ display: 'grid', gap: 5, fontSize: 12 }}>Nom<input className="pipeline-inline-input" value={editOrg.nom} onChange={e => setEditOrg({ ...editOrg, nom: e.target.value })} maxLength={160} /></label>
+          {editMessage && <p className="text-muted" role="alert">{editMessage}</p>}
+        </Modal>
+      )}
+      {editMember && (
+        <Modal open onClose={() => setEditMember(null)} title="Modifier le membre" footer={<><button type="button" className="btn btn-outline" onClick={() => setEditMember(null)}>Annuler</button><button type="button" className="btn btn-primary" onClick={() => void enregistrerMembre()} disabled={!editMember.nom_complet.trim()}>Enregistrer</button></>}>
+          <div style={{ display: 'grid', gap: 10 }}>
+            <label style={{ display: 'grid', gap: 5, fontSize: 12 }}>Nom complet<input className="pipeline-inline-input" value={editMember.nom_complet} onChange={e => setEditMember({ ...editMember, nom_complet: e.target.value })} maxLength={120} /></label>
+            <label style={{ display: 'grid', gap: 5, fontSize: 12 }}>Responsable hiérarchique
+              <select className="pipeline-inline-input" value={editMember.manager_id || ''} onChange={e => setEditMember({ ...editMember, manager_id: e.target.value || null })}>
+                <option value="">Aucun (direction)</option>
+                {members.filter(m => m.organisation_id === editMember.organisation_id && m.id !== editMember.id).map(m => <option key={m.id} value={m.id}>{m.nom_complet} — {ROLE_LABELS[m.role] || m.role}</option>)}
+              </select>
+            </label>
+            <p className="text-muted" style={{ margin: 0, fontSize: 12 }}>Le rôle et l'entreprise d'un membre ne se changent pas ici : ils sont fixés côté serveur.</p>
+          </div>
+          {editMessage && <p className="text-muted" role="alert">{editMessage}</p>}
+        </Modal>
       )}
       {renvoiPour && <ModaleRenvoi acces={renvoiPour} onFermer={() => setRenvoiPour(null)} onRenvoye={r => { setRenvoiPour(null); setPartage(r); void load() }} />}
       {partage && <PartageAcces acces={partage} invitePar={profile?.nom_complet || 'Votre contact'} onFermer={() => setPartage(null)} />}
