@@ -30,3 +30,11 @@ describe('produitsDepuisProspect', () => {
     expect(produitsDepuisProspect(null)).toEqual([])
   })
 })
+
+describe('produitsDepuisProspect avec identifiants du catalogue', () => {
+  it('remplace les identifiants par leur libellé et écarte les inconnus', () => {
+    const id = '1d0c6bf9-1d95-4791-8762-43905ac2800e'
+    expect(produitsDepuisProspect({ produits_interesses: [id], commentaires: null, tags: [] }, x => (x === id ? 'PAC Air/Eau' : ''))).toEqual(['PAC Air/Eau'])
+    expect(produitsDepuisProspect({ produits_interesses: [id], commentaires: null, tags: [] })).toEqual([])
+  })
+})
