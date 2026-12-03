@@ -1,4 +1,4 @@
-import { produitsParDossier, type ProduitsDossier } from '../lib/devis/typesProduit'
+import { produitsParDossier, produitsDepuisProspect, type ProduitsDossier } from '../lib/devis/typesProduit'
 import { useEffect, useRef, useState } from 'react'
 import { alertesDossier, etapesDossier, type Aide } from '../lib/dossiers/suiviAides'
 import { SuiviAidesPanel } from '../components/dossiers/SuiviAidesPanel'
@@ -1137,6 +1137,8 @@ export function DossiersPage({
   const partenaireIdDossier = (d: any): string | null => d.partenaire_organisation_id || null
   const installateurIdDossier = (d: any): string | null => d.installateur_id || (partenaireIdDossier(d) ? null : d.prospect?.installateur_id) || null
   // « Confié à » : un seul destinataire par dossier — son installateur, ou le partenaire à qui il a été confié.
+  // Type de produit : d'après le devis du dossier, sinon d'après le projet noté sur la fiche prospect.
+  const typesProduit = (d: any): string[] => produitsDossiers[d.id]?.types.length ? produitsDossiers[d.id].types : produitsDepuisProspect(d.prospect)
   const nomInstallateur = (d: any): string =>
     installateursDossier.find(i => i.id === installateurIdDossier(d))?.nom
     || orgsPartenaires.find(o => o.id === partenaireIdDossier(d))?.nom
@@ -1150,7 +1152,7 @@ export function DossiersPage({
     }
     if (recherche.trim()) {
       const q = normaliser(recherche.trim())
-      const texte = normaliser([d.reference, pr.prenom, pr.nom, `${pr.prenom || ''} ${pr.nom || ''}`, `${pr.nom || ''} ${pr.prenom || ''}`, pr.ville, pr.code_postal, pr.telephone, pr.email, nomInstallateur(d), (produitsDossiers[d.id]?.types || []).join(' ')].join(' '))
+      const texte = normaliser([d.reference, pr.prenom, pr.nom, `${pr.prenom || ''} ${pr.nom || ''}`, `${pr.nom || ''} ${pr.prenom || ''}`, pr.ville, pr.code_postal, pr.telephone, pr.email, nomInstallateur(d), typesProduit(d).join(' ')].join(' '))
       if (!q.split(/\s+/).every(m => texte.includes(m))) return false
     }
     if (filtreEtape) {
@@ -1355,7 +1357,7 @@ export function DossiersPage({
                           <span className="dossier-card-avatar">{initiales}</span>
                           <span className="dossier-card-id"><b>{nom}</b><small>{d.reference || d.id.slice(0, 8)}</small></span>
                         </span>
-                        <span className="dossier-card-produit" title="Type de produit">{produitsDossiers[d.id]?.types.length ? `📦 ${produitsDossiers[d.id].types.join(' · ')}` : 'Produit non renseigné'}</span>
+                        <span className="dossier-card-produit" title="Type de produit">{typesProduit(d).length ? `📦 ${typesProduit(d).join(' · ')}` : 'Produit non renseigné'}</span>
                         <span className="dossier-card-installateur" title="Installateur du dossier">{nomInstallateur(d) ? `🔧 ${nomInstallateur(d)}` : 'Installateur à choisir'}</span>
                         <span className="dossier-card-montant" title="Facturé au partenaire (HT)">{euro(factureDossier(d.id))} HT</span>
                       </button>
@@ -1472,7 +1474,7 @@ export function DossiersPage({
                         })()}
                       </td>
 
-                      <td title={(produitsDossiers[d.id]?.lignes || []).map(l => l.designation).join(' · ')}>{produitsDossiers[d.id]?.types.length ? produitsDossiers[d.id].types.join(' · ') : <span className="text-muted">Non renseigné</span>}</td>
+                      <td title={(produitsDossiers[d.id]?.lignes || []).map(l => l.designation).join(' · ')}>{typesProduit(d).length ? typesProduit(d).join(' · ') : <span className="text-muted">Non renseigné</span>}</td>
 
                       <td>{nomInstallateur(d) || <span className="text-muted">À choisir</span>}</td>
 
@@ -1949,11 +1951,12 @@ export function DossiersPage({
               <div className="text-sm text-muted" style={{ marginBottom: 12 }}>
                 Choisissez séparément l’entreprise qui émet la facture et l’entreprise destinataire. Les coordonnées légales doivent être renseignées dans les paramètres de chaque entreprise.
               </div>
-              {produitsDossiers[detail.id] && (
+              {(produitsDossiers[detail.id] || typesProduit(detail).length > 0) && (
                 <div className="card card-pad" style={{ marginBottom: 12 }}>
                   <div className="font-semibold" style={{ marginBottom: 6 }}>Produits du dossier</div>
+                  {!produitsDossiers[detail.id] && <div className="text-sm">{typesProduit(detail).join(' · ')} <span className="text-muted">— projet indiqué sur la fiche prospect, pas encore de devis</span></div>}
                   <ul style={{ margin: 0, paddingLeft: 18 }}>
-                    {produitsDossiers[detail.id].lignes.map((l, i) => (
+                    {(produitsDossiers[detail.id]?.lignes || []).map((l, i) => (
                       <li key={i} className="text-sm">{l.quantite > 1 ? `${l.quantite} × ` : ''}{l.designation}{l.type ? <span className="text-muted"> — {l.type}</span> : null}</li>
                     ))}
                   </ul>
