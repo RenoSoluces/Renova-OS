@@ -20,3 +20,13 @@ describe('produitsParDossier', () => {
     expect(libelleTypeProduit('vmc')).toBe('VMC')
   })
 })
+
+import { produitsDepuisProspect } from '../typesProduit'
+describe('produitsDepuisProspect', () => {
+  it('lit le projet de la fiche prospect', () => {
+    expect(produitsDepuisProspect({ produits_interesses: [], commentaires: 'Recommandé par X\nProjet : Poêle à granulés, VMC', tags: ['Recommandation', 'Poêle à granulés'] })).toEqual(['Poêle à granulés', 'VMC'])
+    expect(produitsDepuisProspect({ produits_interesses: ['PAC'], commentaires: null, tags: [] })).toEqual(['PAC'])
+    expect(produitsDepuisProspect({ produits_interesses: null, commentaires: null, tags: ['Recommandation', 'Poêle à granulés'] })).toEqual(['Poêle à granulés'])
+    expect(produitsDepuisProspect(null)).toEqual([])
+  })
+})

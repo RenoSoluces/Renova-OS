@@ -31,3 +31,15 @@ export function produitsParDossier(
   }
   return sortie
 }
+
+/** Produit demandé tel qu'il figure sur la fiche prospect, quand le dossier n'a pas (encore) de devis :
+ *  produits d'intérêt, sinon « Projet : … » du commentaire (apporteurs, partenaires), sinon étiquettes. */
+export function produitsDepuisProspect(p?: { produits_interesses?: string[] | null; commentaires?: string | null; tags?: string[] | null } | null): string[] {
+  if (!p) return []
+  const interesses = (p.produits_interesses || []).map(x => String(x).trim()).filter(Boolean)
+  if (interesses.length) return [...new Set(interesses)]
+  const m = /(?:^|\n)\s*Projet\s*:\s*(.+)/i.exec(p.commentaires || '')
+  if (m) return [...new Set(m[1].split(',').map(x => x.trim()).filter(Boolean))]
+  const NON_PRODUITS = new Set(['recommandation', 'lead', 'chaud', 'tiede', 'tiède', 'froid'])
+  return (p.tags || []).map(x => String(x).trim()).filter(x => x && !NON_PRODUITS.has(x.toLowerCase()))
+}
