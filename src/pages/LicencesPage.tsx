@@ -6,6 +6,7 @@ import { Modal } from '../components/ui/Modal'
 import { FloatInput, FloatSelect } from '../components/ui/FloatInput'
 import { conditionsLicence, VERSION_CONDITIONS } from '../lib/licence/conditionsLicence'
 import { genererModelePDF } from '../lib/pdf/genererModelePDF'
+import { genererFactureLicencePDF } from '../lib/pdf/genererFactureLicencePDF'
 import { calculerFacture, economieAnnuelle, numeroFacture } from '../lib/licence/facturation'
 
 interface Facture { id: string; numero: string; formule: string; periode_debut: string; periode_fin: string; montant_ht: number; montant_ttc: number; statut: string; emise_le: string; payee_le: string | null; mode_paiement: string | null }
@@ -22,7 +23,7 @@ interface Licence {
 const STATUTS: Record<string, string> = { brouillon: 'Brouillon', essai: 'Essai', active: 'Active', suspendue: 'Suspendue', resiliee: 'Résiliée' }
 const dateFr = (v?: string | null) => (v ? new Date(v).toLocaleDateString('fr-FR') : '—')
 const FOURNISSEUR_CLE = 'renova.licence.fournisseur'
-const FOURNISSEUR_DEFAUT = { nom: 'Reno Soluces', siret: '', adresse: 'Trausse (Aude)', forme: '', capital: '', iban: '', bic: '', banque: '', tva: '' }
+const FOURNISSEUR_DEFAUT = { nom: 'Reno Soluces', siret: '', adresse: 'Trausse (Aude)', forme: '', capital: '', iban: '', bic: '', banque: '', tva: '', telephone: '', email: '', logo: '' }
 
 export function LicencesPage() {
   const [licences, setLicences] = useState<Licence[]>([])
@@ -44,7 +45,7 @@ export function LicencesPage() {
   useEffect(() => { void charger() }, [charger])
   // Les coordonnées du fournisseur viennent de la fiche entreprise (Paramètres) : elles priment sur le stockage local.
   useEffect(() => {
-    void supabase.from('entreprises').select('raison_sociale, siret, adresse, code_postal, ville, forme_juridique, capital_social, numero_tva, iban, bic, banque').limit(1).maybeSingle().then(({ data: e }) => {
+    void supabase.from('entreprises').select('raison_sociale, siret, adresse, code_postal, ville, telephone, email, logo_url, forme_juridique, capital_social, numero_tva, iban, bic, banque').limit(1).maybeSingle().then(({ data: e }) => {
       if (!e) return
       const cp = String(e.code_postal || '').replace(/\s/g, '')
       const adresse = [e.adresse, [cp, e.ville].filter(Boolean).join(' ')].filter(Boolean).join(', ')
@@ -52,11 +53,12 @@ export function LicencesPage() {
         ...f,
         nom: e.raison_sociale || f.nom, siret: e.siret || f.siret, adresse: adresse || f.adresse,
         forme: e.forme_juridique || f.forme, capital: e.capital_social || f.capital, tva: e.numero_tva || f.tva,
+        telephone: e.telephone || f.telephone, email: e.email || f.email, logo: e.logo_url || f.logo,
         iban: e.iban || f.iban, bic: e.bic || f.bic, banque: e.banque || f.banque,
       }))
     })
   }, [])
-  useEffect(() => { try { localStorage.setItem(FOURNISSEUR_CLE, JSON.stringify(fournisseur)) } catch { /* stockage indisponible */ } }, [fournisseur])
+  useEffect(() => { try { localStorage.setItem(FOURNISSEUR_CLE, JSON.stringify({ ...fournisseur, logo: '' })) } catch { /* stockage indisponible */ } }, [fournisseur])
 
   async function creer() {
     const nom = nomNouveau.trim()
@@ -127,24 +129,14 @@ export function LicencesPage() {
   }
 
   const pdfFacture = (l: Licence, f: Facture) => {
-    const corps = [
-      `Facture ${f.numero} du ${dateFr(f.emise_le)}`, '',
-      `Émetteur : ${fournisseur.nom}${fournisseur.forme ? ` (${fournisseur.forme}${fournisseur.capital ? ` au capital de ${fournisseur.capital} €` : ''})` : ''}${fournisseur.siret ? `, SIRET ${fournisseur.siret}` : ''}, ${fournisseur.adresse}`,
-      fournisseur.tva ? `N° TVA : ${fournisseur.tva}` : 'TVA : numéro de TVA intracommunautaire à renseigner dans Paramètres.',
-      `Client : ${l.client_raison_sociale || l.organisation?.nom || ''}${l.client_siret ? `, SIRET ${l.client_siret}` : ''}`,
-      [l.client_adresse, l.client_code_postal, l.client_ville].filter(Boolean).join(' '), '',
-      `Licence Renova OS — ${l.nb_licences} licence${l.nb_licences > 1 ? 's' : ''}, offre ${f.formule === 'annuel' ? 'annuelle' : 'mensuelle'}`,
-      `Période : du ${dateFr(f.periode_debut)} au ${dateFr(f.periode_fin)}`, '',
-      `Montant HT : ${Number(f.montant_ht).toFixed(2).replace('.', ',')} €`,
-      `TVA 20 % : ${(Number(f.montant_ttc) - Number(f.montant_ht)).toFixed(2).replace('.', ',')} €`,
-      `Total TTC : ${Number(f.montant_ttc).toFixed(2).replace('.', ',')} €`, '',
-      l.mandat_sepa === 'actif' ? 'Règlement par prélèvement SEPA à l\'échéance.' : 'Règlement par virement à réception de facture.',
-      ...(l.mandat_sepa !== 'actif' && fournisseur.iban ? [`Titulaire : ${fournisseur.nom}`, `IBAN : ${fournisseur.iban}`, `BIC : ${fournisseur.bic}${fournisseur.banque ? ` (${fournisseur.banque})` : ''}`, `Référence du virement : ${f.numero}`] : []),
-      'Pénalités de retard : 3 fois le taux d\'intérêt légal ; indemnité forfaitaire de recouvrement : 40 €.',
-    ].join('\n')
-    const blob = genererModelePDF({ titre: `Facture ${f.numero}`, corps, emetteur: fournisseur.nom, sansSignature: true })
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${f.numero}.pdf`; a.click()
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+    const doc = genererFactureLicencePDF({
+      numero: f.numero, emiseLe: f.emise_le, periodeDebut: f.periode_debut, periodeFin: f.periode_fin, formule: f.formule as 'mensuel' | 'annuel',
+      nbLicences: l.nb_licences, prixHtMensuel: Number(l.prix_ht_mensuel), remiseAnnuellePct: Number(l.remise_annuelle_pct),
+      montantHt: Number(f.montant_ht), montantTtc: Number(f.montant_ttc), tvaTaux: 20,
+      client: { nom: l.client_raison_sociale || l.organisation?.nom || '', forme: l.client_forme, siret: l.client_siret, adresse: [l.client_adresse, [l.client_code_postal, l.client_ville].filter(Boolean).join(' ')].filter(Boolean).join(', '), email: l.signataire_email },
+      fournisseur: { ...fournisseur }, sepaActif: l.mandat_sepa === 'actif', payeeLe: f.payee_le,
+    })
+    doc.save(`${f.numero}.pdf`)
   }
 
   const num = (v: string) => (v === '' ? 0 : Number(v.replace(',', '.')) || 0)
