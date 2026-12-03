@@ -1,3 +1,4 @@
+import { regleBareme, commissionDepuisRegle, type RegleBareme } from '../lib/devis/commissionBareme'
 import { produitsParDossier, produitsDepuisProspect, libelleTypeProduit, type ProduitsDossier } from '../lib/devis/typesProduit'
 import { useEffect, useRef, useState } from 'react'
 import { alertesDossier, etapesDossier, type Aide } from '../lib/dossiers/suiviAides'
@@ -151,6 +152,8 @@ export function DossiersPage({
 
   // Saisie manuelle (dossiers anciens / importés sans devis signé) : montant chantier + commissions.
   const [saisieFin, setSaisieFin] = useState({ montant: '', societe: '', commercial: '' })
+  const [reglesBareme, setReglesBareme] = useState<RegleBareme[]>([])
+  const [categorieBareme, setCategorieBareme] = useState('')
   const [saisieFinSaving, setSaisieFinSaving] = useState(false)
   const [saisieFinMessage, setSaisieFinMessage] = useState('')
 
@@ -228,6 +231,13 @@ export function DossiersPage({
     }
     setProduitsDossiers(produitsParDossier(liste, tousDevis, (lignes || []) as any[], categories))
   }
+
+  useEffect(() => {
+    if (!isAdmin) return
+    supabase.from('commission_bareme').select('commercial_id, categorie_produit, variante_produit, produit_id, public_cible, mode, montant_commercial, montant_societe, pourcentage_commercial, pourcentage_societe, base_pourcentage, priorite')
+      .eq('type', 'devis_signe').eq('actif', true).not('categorie_produit', 'is', null)
+      .then(({ data }) => setReglesBareme((data || []) as RegleBareme[]))
+  }, [isAdmin])
 
   // Rechargement discret : la liste reste affichée (et la position conservée) pendant la mise à jour.
   function fetchListe() {
@@ -442,6 +452,7 @@ export function DossiersPage({
         commercial: co ? String(co.montant_commercial) : '',
       })
       setSaisieFinMessage('')
+      setCategorieBareme('')
     }
 
     setPieces(await resolveDocumentRows((data || []) as DocumentPiece[]))
@@ -503,14 +514,30 @@ export function DossiersPage({
     void logAuditEvent({ action: 'dossier_parcours', entityType: 'dossier', entityId: detail.id, description: `Parcours : ${libelleParcours(etapeId, statut)}`, meta: { etape: etapeId, statut } })
   }
 
+  /** Remplit les commissions société et commerciale d'après le barème du type de produit choisi (base HT = TTC / 1,2). */
+  function appliquerBareme(categorie: string) {
+    setCategorieBareme(categorie)
+    if (!categorie || !detail) return
+    const prospect: any = detail.prospect || {}
+    const regle = regleBareme(reglesBareme, categorie, prospect.commercial_id ?? null, prospect.type_prospect || 'particulier')
+    const ttc = Number(saisieFin.montant.replace(',', '.').replace(/\s/g, ''))
+    if (!regle) { setSaisieFinMessage('Aucune règle de barème pour ce produit et ce commercial.'); return }
+    if (!Number.isFinite(ttc) || ttc <= 0) { setSaisieFinMessage('Renseignez d’abord le montant du chantier (TTC).'); return }
+    const c = commissionDepuisRegle(regle, ttc)
+    setSaisieFin(f => ({ ...f, societe: String(c.societe), commercial: String(c.commercial) }))
+    setSaisieFinMessage(`Barème appliqué sur ${euro(c.ht)} HT : société ${euro(c.societe)}, commercial ${euro(c.commercial)}. Cliquez sur Enregistrer pour valider.`)
+  }
+
   async function enregistrerSaisieFinanciere() {
     if (!detail || !isAdmin) return
     const nombre = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.').replace(/\s/g, '')))
     const montant = nombre(saisieFin.montant)
     // Commission société = montant facturé au partenaire (somme des échéances non annulées).
-    const societe = facturation.filter(l => l.statut !== 'annulee').reduce((t, l) => t + (Number(l.montant_ht) || 0), 0)
+    const societeFacturee = facturation.filter(l => l.statut !== 'annulee').reduce((t, l) => t + (Number(l.montant_ht) || 0), 0)
+    const societeSaisie = nombre(saisieFin.societe)
+    const societe = societeFacturee > 0 ? societeFacturee : (societeSaisie ?? 0)
     const commercial = nombre(saisieFin.commercial)
-    if ([montant, commercial].some(v => v !== null && !Number.isFinite(v))) {
+    if ([montant, commercial, societeSaisie].some(v => v !== null && !Number.isFinite(v))) {
       setSaisieFinMessage('Un des montants n’est pas un nombre valide.')
       return
     }
@@ -523,7 +550,7 @@ export function DossiersPage({
         setDetail(d => d ? { ...d, montant_total: montant } as any : d)
         setRows(prev => prev.map(r => r.id === detail.id ? { ...r, montant_total: montant } as any : r))
       }
-      if (commercial !== null && !detail.devis_id) {
+      if ((commercial !== null || societeSaisie !== null) && !detail.devis_id) {
         const commercialId = (detail.prospect as any)?.commercial_id
         if (!commercialId) throw new Error('Aucun commercial rattaché au prospect : impossible d’enregistrer la commission.')
         const { data: existante, error: lectureErreur } = await supabase.from('commissions')
@@ -1940,6 +1967,17 @@ export function DossiersPage({
                     </label>
                     {!detail.devis_id && (
                       <>
+                        <label className="text-sm">Type de produit (barème)
+                          <select className="input" value={categorieBareme} onChange={e => appliquerBareme(e.target.value)}>
+                            <option value="">Choisir pour calculer…</option>
+                            {[...new Set(reglesBareme.filter(r => !r.produit_id && !r.variante_produit && (!r.public_cible || r.public_cible === 'tous' || r.public_cible === ((detail.prospect as any)?.type_prospect || 'particulier')) && (r.commercial_id === null || r.commercial_id === (detail.prospect as any)?.commercial_id)).map(r => r.categorie_produit as string))]
+                              .sort((x, y) => libelleTypeProduit(x).localeCompare(libelleTypeProduit(y), 'fr'))
+                              .map(c => <option key={c} value={c}>{libelleTypeProduit(c)}</option>)}
+                          </select>
+                        </label>
+                        <label className="text-sm">Commission société (€)
+                          <input className="input" inputMode="decimal" value={saisieFin.societe} onChange={e => setSaisieFin(f => ({ ...f, societe: e.target.value }))} />
+                        </label>
                         <label className="text-sm">Commission commerciale (€)
                           <input className="input" inputMode="decimal" value={saisieFin.commercial} onChange={e => setSaisieFin(f => ({ ...f, commercial: e.target.value }))} />
                         </label>
