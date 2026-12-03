@@ -1,3 +1,4 @@
+import { produitsParDossier, type ProduitsDossier } from '../lib/devis/typesProduit'
 import { useEffect, useRef, useState } from 'react'
 import { alertesDossier, etapesDossier, type Aide } from '../lib/dossiers/suiviAides'
 import { SuiviAidesPanel } from '../components/dossiers/SuiviAidesPanel'
@@ -101,6 +102,7 @@ export function DossiersPage({
   const canViewCompanyCommission = isAdmin || ['super_admin', 'partner_admin', 'company_admin'].includes(profile?.role || '')
 
   const [rows, setRows] = useState<DossierAvecRelations[]>([])
+  const [produitsDossiers, setProduitsDossiers] = useState<Record<string, ProduitsDossier>>({})
   // Le Pipeline se trouve désormais dans la page Pipeline (par client) : les dossiers n'ont plus que la liste.
   const vue = 'liste' as 'liste' | 'pipeline'
   const [dragId, setDragId] = useState<string | null>(null)
@@ -196,6 +198,28 @@ export function DossiersPage({
     return () => { annule = true }
   }, [apporteurId])
 
+  // Types de produits de chaque dossier (d'après les lignes de son devis) : les installateurs demandent toujours quel est le produit.
+  async function chargerProduits(liste: { id: string; devis_id?: string | null }[]) {
+    if (!liste.length) { setProduitsDossiers({}); return }
+    const ids = liste.map(d => d.id)
+    const devisIds = liste.map(d => d.devis_id).filter(Boolean) as string[]
+    const [{ data: devisParDossier }, { data: devisDirects }] = await Promise.all([
+      supabase.from('devis').select('id, dossier_id').in('dossier_id', ids),
+      devisIds.length ? supabase.from('devis').select('id, dossier_id').in('id', devisIds) : Promise.resolve({ data: [] as any[] }),
+    ])
+    const tousDevis = [...(devisParDossier || []), ...(devisDirects || [])] as { id: string; dossier_id: string | null }[]
+    const idsDevis = [...new Set([...tousDevis.map(v => v.id), ...devisIds])]
+    if (!idsDevis.length) { setProduitsDossiers({}); return }
+    const { data: lignes } = await supabase.from('devis_lignes').select('devis_id, produit_id, designation, quantite, ordre').in('devis_id', idsDevis)
+    const produitIds = [...new Set((lignes || []).map((l: any) => l.produit_id).filter(Boolean))] as string[]
+    const categories: Record<string, string> = {}
+    if (produitIds.length) {
+      const { data: produits } = await supabase.from('catalogue_produits').select('id, categorie').in('id', produitIds)
+      for (const p of produits || []) categories[(p as any).id] = (p as any).categorie
+    }
+    setProduitsDossiers(produitsParDossier(liste, tousDevis, (lignes || []) as any[], categories))
+  }
+
   // Rechargement discret : la liste reste affichée (et la position conservée) pendant la mise à jour.
   function fetchListe() {
 
@@ -211,8 +235,10 @@ export function DossiersPage({
           return
         }
 
-        setRows((data || []) as DossierAvecRelations[])
+        const liste = (data || []) as DossierAvecRelations[]
+        setRows(liste)
         setLoading(false)
+        void chargerProduits(liste)
       })
 
     // Pièces de tous les dossiers, pour signaler ceux qui ont une alerte d'aide (pièce, échéance).
@@ -1124,7 +1150,7 @@ export function DossiersPage({
     }
     if (recherche.trim()) {
       const q = normaliser(recherche.trim())
-      const texte = normaliser([d.reference, pr.prenom, pr.nom, `${pr.prenom || ''} ${pr.nom || ''}`, `${pr.nom || ''} ${pr.prenom || ''}`, pr.ville, pr.code_postal, pr.telephone, pr.email, nomInstallateur(d)].join(' '))
+      const texte = normaliser([d.reference, pr.prenom, pr.nom, `${pr.prenom || ''} ${pr.nom || ''}`, `${pr.nom || ''} ${pr.prenom || ''}`, pr.ville, pr.code_postal, pr.telephone, pr.email, nomInstallateur(d), (produitsDossiers[d.id]?.types || []).join(' ')].join(' '))
       if (!q.split(/\s+/).every(m => texte.includes(m))) return false
     }
     if (filtreEtape) {
@@ -1329,6 +1355,7 @@ export function DossiersPage({
                           <span className="dossier-card-avatar">{initiales}</span>
                           <span className="dossier-card-id"><b>{nom}</b><small>{d.reference || d.id.slice(0, 8)}</small></span>
                         </span>
+                        <span className="dossier-card-produit" title="Type de produit">{produitsDossiers[d.id]?.types.length ? `📦 ${produitsDossiers[d.id].types.join(' · ')}` : 'Produit non renseigné'}</span>
                         <span className="dossier-card-installateur" title="Installateur du dossier">{nomInstallateur(d) ? `🔧 ${nomInstallateur(d)}` : 'Installateur à choisir'}</span>
                         <span className="dossier-card-montant" title="Facturé au partenaire (HT)">{euro(factureDossier(d.id))} HT</span>
                       </button>
@@ -1398,6 +1425,7 @@ export function DossiersPage({
                   <th>Référence</th>
                   <th>Prospect</th>
                   <th>Statut</th>
+                  <th>Produit</th>
                   <th>Confié à</th>
                   <th>Parcours</th>
                   <th>CA chantier (TTC)</th>
@@ -1443,6 +1471,8 @@ export function DossiersPage({
                           return n ? <span className="badge badge-error" style={{ marginLeft: 6 }} title="Alertes sur le suivi des aides">{n} alerte{n > 1 ? 's' : ''} aides</span> : <span className="badge badge-success" style={{ marginLeft: 6 }}>Aides à jour</span>
                         })()}
                       </td>
+
+                      <td title={(produitsDossiers[d.id]?.lignes || []).map(l => l.designation).join(' · ')}>{produitsDossiers[d.id]?.types.length ? produitsDossiers[d.id].types.join(' · ') : <span className="text-muted">Non renseigné</span>}</td>
 
                       <td>{nomInstallateur(d) || <span className="text-muted">À choisir</span>}</td>
 
@@ -1919,6 +1949,16 @@ export function DossiersPage({
               <div className="text-sm text-muted" style={{ marginBottom: 12 }}>
                 Choisissez séparément l’entreprise qui émet la facture et l’entreprise destinataire. Les coordonnées légales doivent être renseignées dans les paramètres de chaque entreprise.
               </div>
+              {produitsDossiers[detail.id] && (
+                <div className="card card-pad" style={{ marginBottom: 12 }}>
+                  <div className="font-semibold" style={{ marginBottom: 6 }}>Produits du dossier</div>
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {produitsDossiers[detail.id].lignes.map((l, i) => (
+                      <li key={i} className="text-sm">{l.quantite > 1 ? `${l.quantite} × ` : ''}{l.designation}{l.type ? <span className="text-muted"> — {l.type}</span> : null}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div style={{ marginBottom: 12 }}>
                 <FloatSelect
                   label={savingInstallateur ? 'Installateur du dossier — enregistrement…' : 'Installateur du dossier'}
