@@ -22,6 +22,7 @@ interface Licence {
 const STATUTS: Record<string, string> = { brouillon: 'Brouillon', essai: 'Essai', active: 'Active', suspendue: 'Suspendue', resiliee: 'Résiliée' }
 const dateFr = (v?: string | null) => (v ? new Date(v).toLocaleDateString('fr-FR') : '—')
 const FOURNISSEUR_CLE = 'renova.licence.fournisseur'
+const FOURNISSEUR_DEFAUT = { nom: 'Reno Soluces', siret: '', adresse: 'Trausse (Aude)', forme: '', capital: '', iban: '', bic: '', banque: '', tva: '' }
 
 export function LicencesPage() {
   const [licences, setLicences] = useState<Licence[]>([])
@@ -32,7 +33,7 @@ export function LicencesPage() {
   const [factureDe, setFactureDe] = useState<Licence | null>(null)
   const [factures, setFactures] = useState<Facture[]>([])
   const [fournisseur, setFournisseur] = useState(() => {
-    try { return { ...{ nom: 'Reno Soluces', siret: '', adresse: 'Trausse (Aude)' }, ...JSON.parse(localStorage.getItem(FOURNISSEUR_CLE) || '{}') } } catch { return { nom: 'Reno Soluces', siret: '', adresse: 'Trausse (Aude)' } }
+    try { return { ...FOURNISSEUR_DEFAUT, ...JSON.parse(localStorage.getItem(FOURNISSEUR_CLE) || '{}') } } catch { return { ...FOURNISSEUR_DEFAUT } }
   })
 
   const charger = useCallback(async () => {
@@ -41,6 +42,20 @@ export function LicencesPage() {
     setLicences(((data || []) as any[]).map(l => ({ ...l, organisation: Array.isArray(l.organisation) ? l.organisation[0] : l.organisation })))
   }, [])
   useEffect(() => { void charger() }, [charger])
+  // Les coordonnées du fournisseur viennent de la fiche entreprise (Paramètres) : elles priment sur le stockage local.
+  useEffect(() => {
+    void supabase.from('entreprises').select('raison_sociale, siret, adresse, code_postal, ville, forme_juridique, capital_social, numero_tva, iban, bic, banque').limit(1).maybeSingle().then(({ data: e }) => {
+      if (!e) return
+      const cp = String(e.code_postal || '').replace(/\s/g, '')
+      const adresse = [e.adresse, [cp, e.ville].filter(Boolean).join(' ')].filter(Boolean).join(', ')
+      setFournisseur((f: any) => ({
+        ...f,
+        nom: e.raison_sociale || f.nom, siret: e.siret || f.siret, adresse: adresse || f.adresse,
+        forme: e.forme_juridique || f.forme, capital: e.capital_social || f.capital, tva: e.numero_tva || f.tva,
+        iban: e.iban || f.iban, bic: e.bic || f.bic, banque: e.banque || f.banque,
+      }))
+    })
+  }, [])
   useEffect(() => { try { localStorage.setItem(FOURNISSEUR_CLE, JSON.stringify(fournisseur)) } catch { /* stockage indisponible */ } }, [fournisseur])
 
   async function creer() {
@@ -67,7 +82,7 @@ export function LicencesPage() {
 
   const pdf = (l: Licence) => {
     const t = conditionsLicence({
-      fournisseur: fournisseur.nom, fournisseurSiret: fournisseur.siret, fournisseurAdresse: fournisseur.adresse,
+      fournisseur: `${fournisseur.nom}${fournisseur.forme ? `, ${fournisseur.forme}` : ''}${fournisseur.capital ? ` au capital de ${fournisseur.capital} €` : ''}`, fournisseurSiret: fournisseur.siret, fournisseurAdresse: fournisseur.adresse,
       client: l.client_raison_sociale || l.organisation?.nom || '', clientForme: l.client_forme || undefined, clientSiret: l.client_siret || undefined,
       clientAdresse: [l.client_adresse, l.client_code_postal, l.client_ville].filter(Boolean).join(' '),
       nbLicences: l.nb_licences, prixHtMensuel: Number(l.prix_ht_mensuel), formule: l.formule, remiseAnnuellePct: Number(l.remise_annuelle_pct), engagementMois: l.engagement_mois, preavisJours: l.preavis_jours, essaiJours: l.essai_jours,
@@ -114,7 +129,8 @@ export function LicencesPage() {
   const pdfFacture = (l: Licence, f: Facture) => {
     const corps = [
       `Facture ${f.numero} du ${dateFr(f.emise_le)}`, '',
-      `Émetteur : ${fournisseur.nom}${fournisseur.siret ? `, SIRET ${fournisseur.siret}` : ''}, ${fournisseur.adresse}`,
+      `Émetteur : ${fournisseur.nom}${fournisseur.forme ? ` (${fournisseur.forme}${fournisseur.capital ? ` au capital de ${fournisseur.capital} €` : ''})` : ''}${fournisseur.siret ? `, SIRET ${fournisseur.siret}` : ''}, ${fournisseur.adresse}`,
+      fournisseur.tva ? `N° TVA : ${fournisseur.tva}` : 'TVA : numéro de TVA intracommunautaire à renseigner dans Paramètres.',
       `Client : ${l.client_raison_sociale || l.organisation?.nom || ''}${l.client_siret ? `, SIRET ${l.client_siret}` : ''}`,
       [l.client_adresse, l.client_code_postal, l.client_ville].filter(Boolean).join(' '), '',
       `Licence Renova OS — ${l.nb_licences} licence${l.nb_licences > 1 ? 's' : ''}, offre ${f.formule === 'annuel' ? 'annuelle' : 'mensuelle'}`,
@@ -123,6 +139,7 @@ export function LicencesPage() {
       `TVA 20 % : ${(Number(f.montant_ttc) - Number(f.montant_ht)).toFixed(2).replace('.', ',')} €`,
       `Total TTC : ${Number(f.montant_ttc).toFixed(2).replace('.', ',')} €`, '',
       l.mandat_sepa === 'actif' ? 'Règlement par prélèvement SEPA à l\'échéance.' : 'Règlement par virement à réception de facture.',
+      ...(l.mandat_sepa !== 'actif' && fournisseur.iban ? [`Titulaire : ${fournisseur.nom}`, `IBAN : ${fournisseur.iban}`, `BIC : ${fournisseur.bic}${fournisseur.banque ? ` (${fournisseur.banque})` : ''}`, `Référence du virement : ${f.numero}`] : []),
       'Pénalités de retard : 3 fois le taux d\'intérêt légal ; indemnité forfaitaire de recouvrement : 40 €.',
     ].join('\n')
     const blob = genererModelePDF({ titre: `Facture ${f.numero}`, corps, emetteur: fournisseur.nom, sansSignature: true })
