@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Download, Plus, Send } from 'lucide-react'
+import { CreditCard, Download, Plus, Send } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from '../components/ui/Button'
 import { Modal } from '../components/ui/Modal'
@@ -8,6 +8,7 @@ import { conditionsLicence, VERSION_CONDITIONS } from '../lib/licence/conditions
 import { genererModelePDF } from '../lib/pdf/genererModelePDF'
 import { genererFactureLicencePDF } from '../lib/pdf/genererFactureLicencePDF'
 import { calculerFacture, economieAnnuelle, numeroFacture } from '../lib/licence/facturation'
+import { creerLienPaiement } from '../lib/licence/paiementEnLigne'
 
 interface Facture { id: string; numero: string; formule: string; periode_debut: string; periode_fin: string; montant_ht: number; montant_ttc: number; statut: string; emise_le: string; payee_le: string | null; mode_paiement: string | null }
 interface Licence {
@@ -128,6 +129,13 @@ export function LicencesPage() {
     await chargerFactures(l); void charger()
   }
 
+  async function lienPaiement(f: Facture) {
+    setMessage('')
+    const r = await creerLienPaiement(f.id)
+    if (!r.url) { setMessage(`Lien de paiement impossible : ${r.erreur}`); return }
+    try { await navigator.clipboard.writeText(r.url); setMessage(`Lien de paiement copié (carte ou prélèvement SEPA). Envoyez-le au client : ${r.url}`) } catch { setMessage(`Lien de paiement : ${r.url}`) }
+  }
+
   const pdfFacture = (l: Licence, f: Facture) => {
     const doc = genererFactureLicencePDF({
       numero: f.numero, emiseLe: f.emise_le, periodeDebut: f.periode_debut, periodeFin: f.periode_fin, formule: f.formule as 'mensuel' | 'annuel',
@@ -232,6 +240,7 @@ export function LicencesPage() {
                   <td>{f.statut === 'payee' ? `Réglée${f.mode_paiement ? ` (${f.mode_paiement})` : ''}` : f.statut === 'impayee' ? 'Impayée' : 'Émise'}</td>
                   <td style={{ whiteSpace: 'nowrap' }}>
                     <Button variant="ghost" size="sm" onClick={() => pdfFacture(factureDe, f)}><Download size={14} /></Button>
+                    {f.statut !== 'payee' && <Button variant="ghost" size="sm" onClick={() => void lienPaiement(f)} title="Copier un lien de paiement Stripe"><CreditCard size={14} /></Button>}
                     {f.statut !== 'payee' && <Button variant="ghost" size="sm" onClick={() => void statutFacture(factureDe, f, 'payee', factureDe.mandat_sepa === 'actif' ? 'prelevement' : 'virement')}>Réglée</Button>}
                     {f.statut !== 'impayee' && f.statut !== 'payee' && <Button variant="ghost" size="sm" onClick={() => void statutFacture(factureDe, f, 'impayee')}>Impayée</Button>}
                   </td>
