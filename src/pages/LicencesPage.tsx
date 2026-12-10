@@ -32,6 +32,7 @@ export function LicencesPage() {
   const [nouveau, setNouveau] = useState(false)
   const [nomNouveau, setNomNouveau] = useState('')
   const [message, setMessage] = useState('')
+  const [lien, setLien] = useState<{ url: string; numero: string; copie: boolean; erreur?: string } | null>(null)
   const [factureDe, setFactureDe] = useState<Licence | null>(null)
   const [factures, setFactures] = useState<Facture[]>([])
   const [fournisseur, setFournisseur] = useState(() => {
@@ -106,7 +107,7 @@ export function LicencesPage() {
     const { data } = await supabase.from('licence_factures').select('*').eq('licence_id', l.id).order('periode_debut', { ascending: false })
     setFactures((data || []) as Facture[])
   }, [])
-  async function ouvrirFactures(l: Licence) { setFactureDe(l); await chargerFactures(l) }
+  async function ouvrirFactures(l: Licence) { setLien(null); setFactureDe(l); await chargerFactures(l) }
 
   async function creerFacture(l: Licence) {
     setMessage('')
@@ -130,10 +131,17 @@ export function LicencesPage() {
   }
 
   async function lienPaiement(f: Facture) {
-    setMessage('')
+    setLien(null)
     const r = await creerLienPaiement(f.id)
-    if (!r.url) { setMessage(`Lien de paiement impossible : ${r.erreur}`); return }
-    try { await navigator.clipboard.writeText(r.url); setMessage(`Lien de paiement copié (carte ou prélèvement SEPA). Envoyez-le au client : ${r.url}`) } catch { setMessage(`Lien de paiement : ${r.url}`) }
+    if (!r.url) { setLien({ url: '', numero: f.numero, copie: false, erreur: r.erreur || 'Lien indisponible.' }); return }
+    let copie = false
+    try { await navigator.clipboard.writeText(r.url); copie = true } catch { /* copie manuelle via le bouton */ }
+    setLien({ url: r.url, numero: f.numero, copie })
+  }
+
+  async function copierLien() {
+    if (!lien?.url) return
+    try { await navigator.clipboard.writeText(lien.url); setLien({ ...lien, copie: true }) } catch { /* sélection manuelle du champ */ }
   }
 
   const pdfFacture = (l: Licence, f: Facture) => {
@@ -228,6 +236,24 @@ export function LicencesPage() {
             Offre {factureDe.formule === 'annuel' ? `annuelle : économie de ${economieAnnuelle(factureDe).toLocaleString('fr-FR', { minimumFractionDigits: 2 })} € HT par an` : 'mensuelle'}.
             Marquer une facture « impayée » suspend immédiatement la licence ; la marquer « réglée » la réactive.
           </p>
+          {lien && (
+            <div className="card card-pad" role="status" style={{ marginBottom: 12 }}>
+              {lien.erreur ? (
+                <p style={{ margin: 0, color: 'var(--danger, #b42318)' }}>Lien de paiement impossible : {lien.erreur}</p>
+              ) : (
+                <>
+                  <strong>Lien de paiement — facture {lien.numero}</strong>
+                  <p className="text-sm text-muted" style={{ margin: '4px 0 8px' }}>{lien.copie ? 'Lien copié. ' : ''}Le client règle par carte ou prélèvement SEPA ; la licence est réactivée automatiquement après le paiement.</p>
+                  <input readOnly value={lien.url} onFocus={e => e.currentTarget.select()} aria-label="Lien de paiement" style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #d0d5dd)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 13 }} />
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                    <Button variant="primary" size="sm" onClick={() => void copierLien()}>{lien.copie ? 'Copié ✓' : 'Copier le lien'}</Button>
+                    <Button variant="ghost" size="sm" onClick={() => window.open(lien.url, '_blank', 'noopener')}>Ouvrir</Button>
+                    <Button variant="ghost" size="sm" onClick={() => { window.location.href = `mailto:${factureDe.signataire_email || ''}?subject=${encodeURIComponent(`Facture ${lien.numero} — licence Renova OS`)}&body=${encodeURIComponent(`Bonjour,\n\nVoici le lien pour régler la facture ${lien.numero} de votre licence Renova OS (carte ou prélèvement SEPA) :\n${lien.url}\n\nMerci.`)}` }}>Écrire un e-mail</Button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           <table className="table">
             <thead><tr><th>N°</th><th>Période</th><th>TTC</th><th>Statut</th><th></th></tr></thead>
             <tbody>
