@@ -34,6 +34,8 @@ export interface Prospect {
   commercial_historique_id?: string | null
   installateur_id?: string | null
   pot_commun?: boolean
+  nb_tentatives?: number
+  motif_perte?: string | null
   pot_commun_at?: string | null
   pot_commun_ancien_commercial?: string | null
   /** Date d'ajout à la liste d'appels (prospection téléphonique), null si le prospect n'y est pas. */
