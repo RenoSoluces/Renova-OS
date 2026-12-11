@@ -1,3 +1,4 @@
+import { forfaitInstallateur, type ForfaitInstallateur } from '../lib/devis/forfaitInstallateur'
 import { regleBareme, commissionDepuisRegle, reglesApplicables, variantesBareme, quantiteAttendue, type RegleBareme } from '../lib/devis/commissionBareme'
 import { produitsParDossier, produitsDepuisProspect, libelleTypeProduit, type ProduitsDossier } from '../lib/devis/typesProduit'
 import { useEffect, useRef, useState } from 'react'
@@ -153,6 +154,7 @@ export function DossiersPage({
   // Saisie manuelle (dossiers anciens / importés sans devis signé) : montant chantier + commissions.
   const [saisieFin, setSaisieFin] = useState({ montant: '', societe: '', commercial: '' })
   const [reglesBareme, setReglesBareme] = useState<RegleBareme[]>([])
+  const [forfaitsInstallateur, setForfaitsInstallateur] = useState<ForfaitInstallateur[]>([])
   const [categorieBareme, setCategorieBareme] = useState('')
   const [varianteBareme, setVarianteBareme] = useState('')
   const [quantiteBareme, setQuantiteBareme] = useState('')
@@ -239,6 +241,8 @@ export function DossiersPage({
     supabase.from('commission_bareme').select('commercial_id, categorie_produit, variante_produit, produit_id, public_cible, mode, montant_commercial, montant_societe, pourcentage_commercial, pourcentage_societe, base_pourcentage, priorite, libelle, panneaux_min, panneaux_max')
       .eq('type', 'devis_signe').eq('actif', true).not('categorie_produit', 'is', null)
       .then(({ data }) => setReglesBareme((data || []) as RegleBareme[]))
+    supabase.from('installateur_forfaits').select('installateur_id, categorie_produit, variante_produit, montant_ttc')
+      .then(({ data }) => setForfaitsInstallateur((data || []) as ForfaitInstallateur[]))
   }, [isAdmin])
 
   // Rechargement discret : la liste reste affichée (et la position conservée) pendant la mise à jour.
@@ -537,11 +541,13 @@ export function DossiersPage({
     }
     const regle = attendue === 'panneaux' ? regleBareme(reglesBareme, categorie, commercialId, publicProspect, variante || null, quantite) : modele
     if (!regle) { setSaisieFinMessage('Aucune tranche de barème pour ce nombre de panneaux.'); return }
-    const ttc = Number(saisieFin.montant.replace(',', '.').replace(/\s/g, ''))
+    // Tarif convenu avec l'installateur pour ce produit : il remplace le montant saisi.
+    const forfait = forfaitInstallateur(forfaitsInstallateur, detail.installateur_id || prospect.installateur_id, categorie, variante || null)
+    const ttc = forfait ?? Number(saisieFin.montant.replace(',', '.').replace(/\s/g, ''))
     const surPourcentage = Number(regle.pourcentage_societe) !== 0 || Number(regle.pourcentage_commercial) !== 0
     if (surPourcentage && (!Number.isFinite(ttc) || ttc <= 0)) { setSaisieFinMessage('Renseignez d’abord le montant du chantier (TTC) : ce produit est rémunéré en pourcentage.'); return }
     const c = commissionDepuisRegle(regle, Number.isFinite(ttc) ? ttc : 0, 20, attendue === 'surface' ? quantite : 1)
-    setSaisieFin(f => ({ ...f, societe: String(c.societe), commercial: String(c.commercial) }))
+    setSaisieFin(f => ({ ...f, societe: String(c.societe), commercial: String(c.commercial), ...(forfait !== null ? { montant: String(forfait) } : {}) }))
     setSaisieFinMessage(`Barème appliqué : société ${euro(c.societe)}, commercial ${euro(c.commercial)}. Cliquez sur Enregistrer pour valider.`)
   }
 
