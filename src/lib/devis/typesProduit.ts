@@ -4,7 +4,7 @@ export const LIBELLES_TYPE_PRODUIT: Record<string, string> = {
   menuiseries: 'Fenêtres', menuiseries_portes: 'Portes', pac_air_eau: 'PAC Air/Eau', pac_air_air: 'PAC Air/Air', pac_geothermie: 'PAC géothermique',
   ballon_thermodynamique: 'Ballon thermodynamique', vmc: 'VMC', photovoltaique: 'Panneaux photovoltaïques', pro_photovoltaique: 'Panneaux photovoltaïques',
   batterie_stockage: 'Batterie de stockage', domotique: 'Domotique et pilotage énergétique', solaire_thermique: 'Solaire thermique', ssc: 'Système solaire combiné (SSC)',
-  destratificateur: 'Destratificateur d’air', hp_flottante: 'HP flottante', isolation_toiture_pro: 'Isolation toiture plate',
+  poele_granules: 'Poêle à granulés', destratificateur: 'Destratificateur d’air', hp_flottante: 'HP flottante', isolation_toiture_pro: 'Isolation toiture plate',
   professionnel_cee: 'Professionnels — CEE', professionnel_hors_cee: 'Professionnels — hors CEE', autre: 'Autre prestation',
 }
 export const libelleTypeProduit = (c?: string | null) => (c ? LIBELLES_TYPE_PRODUIT[c] || c.replace(/_/g, ' ') : '')
