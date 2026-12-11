@@ -17,6 +17,7 @@ import { AttestationDemande, ATTESTATION_VIDE, MODES_DEMANDE, doitAttester, erre
 import { PipelineBoard } from '../components/crm/PipelineBoard'
 import { Timeline } from '../components/crm/Timeline'
 import { TasksPanel } from '../components/crm/TasksPanel'
+import { ResultatAppelPanel } from '../components/crm/ResultatAppelPanel'
 import { ProspectChat } from '../components/crm/ProspectChat'
 import { PIPELINE_STAGES, TEMPERATURES, euro, stageOf, isProspectTerminal, normalizeStatut, isOverdue } from '../lib/crm/constants'
 import { setProspectStatus } from '../lib/crm/workflow'
@@ -1112,12 +1113,21 @@ export function ProspectsPage({ onProspectClick, onContinueLifecycle, initialVie
               {/* Chat interne Admin ↔ Commercial */}
               <ProspectChat prospect={selected} />
 
+              {/* Résultat d'appel en un clic */}
+              {!lectureSeule && (
+                <ResultatAppelPanel
+                  prospectId={selected.id}
+                  tentatives={(selected as any).nb_tentatives}
+                  onDone={() => { void fetchProspects(); void fetchOpenTasks(); setTimelineRefresh(r => r + 1) }}
+                />
+              )}
+
               {/* Timeline + Tâches */}
               <div className="detail-section-card" style={{ padding: 0, background: 'transparent', border: 'none', boxShadow: 'none' }}>
                 <Timeline prospectId={selected.id} refreshKey={timelineRefresh} auteur={profile?.nom_complet || 'Vous'} />
               </div>
               <div id="prospect-taches" className="detail-section-card" style={{ padding: 0, background: 'transparent', border: 'none', boxShadow: 'none' }}>
-                <TasksPanel prospectId={selected.id} onChanged={fetchOpenTasks} defaultAssigne={profile?.nom_complet || ''} />
+                <TasksPanel key={timelineRefresh} prospectId={selected.id} onChanged={fetchOpenTasks} defaultAssigne={profile?.nom_complet || ''} />
               </div>
 
               {/* Danger zone : suppression réservée à l'administration */}
