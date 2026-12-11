@@ -1,4 +1,4 @@
-import { regleBareme, commissionDepuisRegle, type RegleBareme } from '../lib/devis/commissionBareme'
+import { regleBareme, commissionDepuisRegle, reglesApplicables, variantesBareme, quantiteAttendue, type RegleBareme } from '../lib/devis/commissionBareme'
 import { produitsParDossier, produitsDepuisProspect, libelleTypeProduit, type ProduitsDossier } from '../lib/devis/typesProduit'
 import { useEffect, useRef, useState } from 'react'
 import { alertesDossier, etapesDossier, type Aide } from '../lib/dossiers/suiviAides'
@@ -154,6 +154,8 @@ export function DossiersPage({
   const [saisieFin, setSaisieFin] = useState({ montant: '', societe: '', commercial: '' })
   const [reglesBareme, setReglesBareme] = useState<RegleBareme[]>([])
   const [categorieBareme, setCategorieBareme] = useState('')
+  const [varianteBareme, setVarianteBareme] = useState('')
+  const [quantiteBareme, setQuantiteBareme] = useState('')
   const [saisieFinSaving, setSaisieFinSaving] = useState(false)
   const [saisieFinMessage, setSaisieFinMessage] = useState('')
 
@@ -234,7 +236,7 @@ export function DossiersPage({
 
   useEffect(() => {
     if (!isAdmin) return
-    supabase.from('commission_bareme').select('commercial_id, categorie_produit, variante_produit, produit_id, public_cible, mode, montant_commercial, montant_societe, pourcentage_commercial, pourcentage_societe, base_pourcentage, priorite')
+    supabase.from('commission_bareme').select('commercial_id, categorie_produit, variante_produit, produit_id, public_cible, mode, montant_commercial, montant_societe, pourcentage_commercial, pourcentage_societe, base_pourcentage, priorite, libelle, panneaux_min, panneaux_max')
       .eq('type', 'devis_signe').eq('actif', true).not('categorie_produit', 'is', null)
       .then(({ data }) => setReglesBareme((data || []) as RegleBareme[]))
   }, [isAdmin])
@@ -452,7 +454,7 @@ export function DossiersPage({
         commercial: co ? String(co.montant_commercial) : '',
       })
       setSaisieFinMessage('')
-      setCategorieBareme('')
+      setCategorieBareme(''); setVarianteBareme(''); setQuantiteBareme('')
     }
 
     setPieces(await resolveDocumentRows((data || []) as DocumentPiece[]))
@@ -514,18 +516,33 @@ export function DossiersPage({
     void logAuditEvent({ action: 'dossier_parcours', entityType: 'dossier', entityId: detail.id, description: `Parcours : ${libelleParcours(etapeId, statut)}`, meta: { etape: etapeId, statut } })
   }
 
-  /** Remplit les commissions société et commerciale d'après le barème du type de produit choisi (base HT = TTC / 1,2). */
-  function appliquerBareme(categorie: string) {
-    setCategorieBareme(categorie)
+  /** Remplit les commissions société et commerciale d'après le barème (type de produit, variante, surface ou panneaux). Base HT = TTC / 1,2. */
+  function appliquerBareme(categorie: string, variante = '', quantiteTxt = '') {
+    setCategorieBareme(categorie); setVarianteBareme(variante); setQuantiteBareme(quantiteTxt)
     if (!categorie || !detail) return
     const prospect: any = detail.prospect || {}
-    const regle = regleBareme(reglesBareme, categorie, prospect.commercial_id ?? null, prospect.type_prospect || 'particulier')
+    const commercialId = prospect.commercial_id ?? null
+    const publicProspect = prospect.type_prospect || 'particulier'
+    if (variantesBareme(reglesApplicables(reglesBareme, commercialId, publicProspect), categorie).length > 0 && !variante) {
+      setSaisieFinMessage('Choisissez la variante du produit (puissance, zone, option…).')
+      return
+    }
+    const modele = regleBareme(reglesBareme, categorie, commercialId, publicProspect, variante || null)
+    if (!modele) { setSaisieFinMessage('Aucune règle de barème pour ce produit et ce commercial.'); return }
+    const attendue = quantiteAttendue(modele)
+    const quantite = Number(quantiteTxt.replace(',', '.').replace(/\s/g, ''))
+    if (attendue && (!Number.isFinite(quantite) || quantite <= 0)) {
+      setSaisieFinMessage(attendue === 'surface' ? 'Indiquez la surface en m².' : 'Indiquez le nombre de panneaux.')
+      return
+    }
+    const regle = attendue === 'panneaux' ? regleBareme(reglesBareme, categorie, commercialId, publicProspect, variante || null, quantite) : modele
+    if (!regle) { setSaisieFinMessage('Aucune tranche de barème pour ce nombre de panneaux.'); return }
     const ttc = Number(saisieFin.montant.replace(',', '.').replace(/\s/g, ''))
-    if (!regle) { setSaisieFinMessage('Aucune règle de barème pour ce produit et ce commercial.'); return }
-    if (!Number.isFinite(ttc) || ttc <= 0) { setSaisieFinMessage('Renseignez d’abord le montant du chantier (TTC).'); return }
-    const c = commissionDepuisRegle(regle, ttc)
+    const surPourcentage = Number(regle.pourcentage_societe) !== 0 || Number(regle.pourcentage_commercial) !== 0
+    if (surPourcentage && (!Number.isFinite(ttc) || ttc <= 0)) { setSaisieFinMessage('Renseignez d’abord le montant du chantier (TTC) : ce produit est rémunéré en pourcentage.'); return }
+    const c = commissionDepuisRegle(regle, Number.isFinite(ttc) ? ttc : 0, 20, attendue === 'surface' ? quantite : 1)
     setSaisieFin(f => ({ ...f, societe: String(c.societe), commercial: String(c.commercial) }))
-    setSaisieFinMessage(`Barème appliqué sur ${euro(c.ht)} HT : société ${euro(c.societe)}, commercial ${euro(c.commercial)}. Cliquez sur Enregistrer pour valider.`)
+    setSaisieFinMessage(`Barème appliqué : société ${euro(c.societe)}, commercial ${euro(c.commercial)}. Cliquez sur Enregistrer pour valider.`)
   }
 
   async function enregistrerSaisieFinanciere() {
@@ -1963,18 +1980,42 @@ export function DossiersPage({
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, alignItems: 'end' }}>
                     <label className="text-sm">Montant du chantier (€ TTC)
-                      <input className="input" inputMode="decimal" value={saisieFin.montant} onChange={e => setSaisieFin(f => ({ ...f, montant: e.target.value }))} />
+                      <input className="input" inputMode="decimal" value={saisieFin.montant} onChange={e => setSaisieFin(f => ({ ...f, montant: e.target.value }))} onBlur={() => { if (categorieBareme && !detail.devis_id) appliquerBareme(categorieBareme, varianteBareme, quantiteBareme) }} />
                     </label>
                     {!detail.devis_id && (
                       <>
                         <label className="text-sm">Type de produit (barème)
                           <select className="input" value={categorieBareme} onChange={e => appliquerBareme(e.target.value)}>
                             <option value="">Choisir pour calculer…</option>
-                            {[...new Set(reglesBareme.filter(r => !r.produit_id && !r.variante_produit && (!r.public_cible || r.public_cible === 'tous' || r.public_cible === ((detail.prospect as any)?.type_prospect || 'particulier')) && (r.commercial_id === null || r.commercial_id === (detail.prospect as any)?.commercial_id)).map(r => r.categorie_produit as string))]
+                            {[...new Set(reglesApplicables(reglesBareme, (detail.prospect as any)?.commercial_id ?? null, (detail.prospect as any)?.type_prospect || 'particulier').map(r => r.categorie_produit as string))]
                               .sort((x, y) => libelleTypeProduit(x).localeCompare(libelleTypeProduit(y), 'fr'))
                               .map(c => <option key={c} value={c}>{libelleTypeProduit(c)}</option>)}
                           </select>
                         </label>
+                        {categorieBareme && (() => {
+                          const prospectBareme: any = detail.prospect || {}
+                          const regles = reglesApplicables(reglesBareme, prospectBareme.commercial_id ?? null, prospectBareme.type_prospect || 'particulier')
+                          const variantes = variantesBareme(regles, categorieBareme)
+                          const modele = regleBareme(reglesBareme, categorieBareme, prospectBareme.commercial_id ?? null, prospectBareme.type_prospect || 'particulier', varianteBareme || null)
+                          const attendue = quantiteAttendue(modele)
+                          return (
+                            <>
+                              {variantes.length > 0 && (
+                                <label className="text-sm">Variante
+                                  <select className="input" value={varianteBareme} onChange={e => appliquerBareme(categorieBareme, e.target.value, quantiteBareme)}>
+                                    <option value="">Choisir…</option>
+                                    {variantes.map(v => <option key={v.value} value={v.value}>{v.label}</option>)}
+                                  </select>
+                                </label>
+                              )}
+                              {attendue && (
+                                <label className="text-sm">{attendue === 'surface' ? 'Surface (m²)' : 'Nombre de panneaux'}
+                                  <input className="input" inputMode="decimal" value={quantiteBareme} onChange={e => appliquerBareme(categorieBareme, varianteBareme, e.target.value)} />
+                                </label>
+                              )}
+                            </>
+                          )
+                        })()}
                         <label className="text-sm">Commission société (€)
                           <input className="input" inputMode="decimal" value={saisieFin.societe} onChange={e => setSaisieFin(f => ({ ...f, societe: e.target.value }))} />
                         </label>
